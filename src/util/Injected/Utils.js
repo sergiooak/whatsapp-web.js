@@ -754,26 +754,49 @@ exports.LoadUtils = () => {
 
     window.WWebJS.downloadStickerAudio = async (msgId) => {
         const { Msg } = window.require('WAWebCollections');
-        const msg =
-            Msg.get(msgId) ||
-            (await Msg.getMessagesById([msgId]))?.messages?.[0];
-        const audio = msg?.stickerAudio;
+        let audio = Msg.get(msgId)?.stickerAudio;
+        if (!audio) {
+            // A sticker first loaded through a quote is built from the quoted
+            // copy, where WhatsApp drops the audio. Reload it from the local DB.
+            audio = (await Msg.getMessagesById([msgId]))?.messages?.[0]
+                ?.stickerAudio;
+        }
         if (!audio) return null;
 
-        const result = await window
-            .require('WAWebDownloadManager')
-            .downloadManager.downloadAndMaybeDecrypt({
-                directPath: audio.directPath,
-                encFilehash: audio.encFilehash,
-                filehash: audio.filehash,
-                mediaKey: audio.mediaKey,
-                mediaKeyTimestamp: audio.mediaKeyTimestamp,
-                type: 'audio',
-                signal: new AbortController().signal,
-                downloadQpl: window
-                    .require('WAWebStartMediaDownloadQpl')
-                    .startMediaDownloadQpl({ entryPoint: 'MediaDownload' }),
-            });
+        let result;
+        try {
+            result = await window
+                .require('WAWebDownloadManager')
+                .downloadManager.downloadAndMaybeDecrypt({
+                    directPath: audio.directPath,
+                    encFilehash: audio.encFilehash,
+                    filehash: audio.filehash,
+                    mediaKey: audio.mediaKey,
+                    mediaKeyTimestamp: audio.mediaKeyTimestamp,
+                    // Without it the Web validates the blob as
+                    // application/octet-stream and rejects it
+                    mimetype: audio.mimetype,
+                    type: 'audio',
+                    signal: new AbortController().signal,
+                    downloadQpl: window
+                        .require('WAWebStartMediaDownloadQpl')
+                        .startMediaDownloadQpl({
+                            entryPoint: 'MediaDownload',
+                        }),
+                });
+        } catch (err) {
+            // WhatsApp's minified errors serialize as "t: t"; keep the details
+            throw new Error(
+                `Sticker audio download failed: ${err?.name} ${err?.message} ${JSON.stringify(
+                    {
+                        ...err,
+                        hasDirectPath: !!audio.directPath,
+                        mediaKeyType: typeof audio.mediaKey,
+                        mimetype: audio.mimetype,
+                    },
+                )}`,
+            );
+        }
         const buffer =
             result instanceof Blob ? await result.arrayBuffer() : result;
 

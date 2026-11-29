@@ -553,11 +553,12 @@ class Message extends Base {
     }
 
     /**
-     * Downloads the sound attached to a sticker
+     * Downloads the sound attached to a sticker. Also works on a quoted sticker
+     * (from getQuotedMessage), whose hasStickerAudio is always false.
      * @returns {Promise<MessageMedia|undefined>} undefined if the sticker has no sound
      */
     async downloadStickerAudio() {
-        if (!this.hasStickerAudio) return undefined;
+        if (this.type !== MessageTypes.STICKER) return undefined;
 
         const result = await this.client.pupPage.evaluate(
             (msgId) => window.WWebJS.downloadStickerAudio(msgId),

@@ -270,11 +270,15 @@ client.on('message', async (msg) => {
             await client.sendMessage(msg.from, media, options);
         }
     } else if (msg.body === '!stickeraudio' && msg.hasQuotedMsg) {
-        // Reply to a sticker with sound to get its audio back. The quoted copy
-        // has no audio (WhatsApp drops it), so load the original message.
-        const quoted = await msg.getQuotedMessage();
-        const original = await client.getMessageById(quoted.id._serialized);
-        const audio = await (original || quoted).downloadStickerAudio();
+        // Reply to a sticker with sound to get its audio back
+        const quotedMsg = await msg.getQuotedMessage();
+        let audio;
+        try {
+            audio = await quotedMsg.downloadStickerAudio();
+        } catch (err) {
+            console.error('!stickeraudio failed:', err.message);
+            return msg.reply(`Download failed: ${err.message}`);
+        }
         if (audio) {
             await msg.reply(audio, undefined, { sendAudioAsVoice: true });
         } else {
