@@ -169,9 +169,24 @@ exports.LoadUtils = () => {
                 ? undefined
                 : mediaOptions.preview;
             mediaOptions.isViewOnce = options.isViewOnce;
+            if (
+                options.stickerAudio &&
+                mediaOptions.type === 'sticker' &&
+                !isChannel &&
+                !isStatus
+            ) {
+                // The Web serializes msg.stickerAudio into
+                // stickerMessage.audioMessage and wraps it in
+                // audioStickerMessage by itself.
+                mediaOptions.stickerAudio =
+                    await window.WWebJS.processStickerAudioData(
+                        options.stickerAudio,
+                    );
+            }
             delete options.media;
             delete options.sendMediaAsSticker;
         }
+        delete options.stickerAudio;
 
         let quotedMsgOptions = {};
         if (options.quotedMessageId) {
@@ -686,6 +701,88 @@ exports.LoadUtils = () => {
         };
 
         return stickerInfo;
+    };
+
+    window.WWebJS.processStickerAudioData = async (audio) => {
+        if (
+            !window
+                .require('WAWebSoundStickerGating')
+                .isSoundStickerConsumptionEnabled()
+        ) {
+            throw new Error(
+                'Sound stickers are not enabled for this account (sound_stickers_consumption_enabled is off)',
+            );
+        }
+
+        const file = window.WWebJS.mediaInfoToFile(audio);
+        const filehash = await window.WWebJS.getFileHash(file);
+        const uploaded = await window
+            .require('WAWebUploadManager')
+            .encryptAndUpload({
+                blob: file,
+                type: 'audio',
+                signal: new AbortController().signal,
+                uploadQpl: window
+                    .require('WAWebStartMediaUploadQpl')
+                    .startMediaUploadQpl({ entryPoint: 'MediaUpload' }),
+            });
+
+        // Same shape the Web stores in Msg.stickerAudio
+        // (see WAWebStickersParseStickerAudio).
+        const stickerAudio = {
+            directPath: uploaded.directPath,
+            deprecatedMms3Url: uploaded.url,
+            mediaKey: uploaded.mediaKey,
+            mediaKeyTimestamp: uploaded.mediaKeyTimestamp,
+            filehash,
+            encFilehash: uploaded.encFilehash,
+            size: file.size,
+            mimetype: audio.mimetype,
+            duration: audio.duration,
+        };
+
+        if (
+            !window
+                .require('WAWebSoundStickerUtils')
+                .isCompleteStickerAudio(stickerAudio)
+        ) {
+            throw new Error('Uploaded sticker audio is incomplete');
+        }
+
+        return stickerAudio;
+    };
+
+    window.WWebJS.downloadStickerAudio = async (msgId) => {
+        const { Msg } = window.require('WAWebCollections');
+        const msg =
+            Msg.get(msgId) ||
+            (await Msg.getMessagesById([msgId]))?.messages?.[0];
+        const audio = msg?.stickerAudio;
+        if (!audio) return null;
+
+        const result = await window
+            .require('WAWebDownloadManager')
+            .downloadManager.downloadAndMaybeDecrypt({
+                directPath: audio.directPath,
+                encFilehash: audio.encFilehash,
+                filehash: audio.filehash,
+                mediaKey: audio.mediaKey,
+                mediaKeyTimestamp: audio.mediaKeyTimestamp,
+                type: 'audio',
+                signal: new AbortController().signal,
+                downloadQpl: window
+                    .require('WAWebStartMediaDownloadQpl')
+                    .startMediaDownloadQpl({ entryPoint: 'MediaDownload' }),
+            });
+        const buffer =
+            result instanceof Blob ? await result.arrayBuffer() : result;
+
+        return {
+            data: await window.WWebJS.arrayBufferToBase64Async(buffer),
+            mimetype: audio.mimetype,
+            filesize: audio.size,
+            duration: audio.duration,
+        };
     };
 
     window.WWebJS.processMediaData = async (

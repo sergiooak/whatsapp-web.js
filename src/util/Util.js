@@ -188,6 +188,103 @@ class Util {
     }
 
     /**
+     * Sticker audio options.
+     * @typedef {Object} StickerAudioOptions
+     * @property {number} [maxDuration=10] - Audio is cut at this many seconds
+     * @property {number} [maxBytes=1048576] - Max size of the encoded audio
+     */
+
+    /**
+     * Converts any audio (or video with an audio track) to the format WhatsApp
+     * accepts for sound stickers: mono OGG Opus, cut at `maxDuration`.
+     * @param {MessageMedia} media
+     * @param {StickerAudioOptions} [options]
+     * @returns {Promise<{mimetype: string, data: string, duration: number, size: number}>}
+     */
+    static async formatToStickerAudio(media, options = {}) {
+        const maxDuration = options.maxDuration || 10;
+        const maxBytes = options.maxBytes || 1024 * 1024;
+        if (
+            !media.mimetype.includes('audio') &&
+            !media.mimetype.includes('video')
+        )
+            throw new Error('Sticker audio must be an audio or video media');
+
+        const base = path.join(
+            tmpdir(),
+            Crypto.randomBytes(6).readUIntLE(0, 6).toString(36),
+        );
+        const input = `${base}.in`;
+        const output = `${base}.ogg`;
+        await fs.writeFile(
+            input,
+            Buffer.from(
+                media.data.replace(`data:${media.mimetype};base64,`, ''),
+                'base64',
+            ),
+        );
+
+        const encode = (bitrate) =>
+            new Promise((resolve, reject) => {
+                ffmpeg(input)
+                    .on('error', reject)
+                    .on('end', () => resolve(true))
+                    .addOutputOptions([
+                        '-vn',
+                        '-ac',
+                        '1',
+                        '-ar',
+                        '48000',
+                        '-c:a',
+                        'libopus',
+                        '-b:a',
+                        `${bitrate}k`,
+                        '-t',
+                        String(maxDuration),
+                        '-map_metadata',
+                        '-1',
+                    ])
+                    .toFormat('ogg')
+                    .save(output);
+            });
+
+        try {
+            let data;
+            for (const bitrate of [64, 32, 16]) {
+                await encode(bitrate);
+                data = await fs.readFile(output);
+                if (data.length <= maxBytes) break;
+            }
+            if (data.length > maxBytes)
+                throw new Error('Sticker audio is too large');
+
+            return {
+                mimetype: 'audio/ogg; codecs=opus',
+                data: data.toString('base64'),
+                duration: Util.getOggOpusDuration(data),
+                size: data.length,
+            };
+        } finally {
+            await fs.unlink(input).catch(() => {});
+            await fs.unlink(output).catch(() => {});
+        }
+    }
+
+    /**
+     * Reads the duration of an OGG Opus file from its last page granule.
+     * @param {Buffer} buffer
+     * @returns {number} duration in whole seconds (at least 1)
+     */
+    static getOggOpusDuration(buffer) {
+        const head = buffer.indexOf('OpusHead');
+        const preSkip = head >= 0 ? buffer.readUInt16LE(head + 10) : 0;
+        const last = buffer.lastIndexOf('OggS');
+        if (last < 0) return 1;
+        const granule = Number(buffer.readBigUInt64LE(last + 6));
+        return Math.max(1, Math.round((granule - preSkip) / 48000));
+    }
+
+    /**
      * Configure ffmpeg path
      * @param {string} path
      */

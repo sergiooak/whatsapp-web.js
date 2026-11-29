@@ -1457,6 +1457,8 @@ class Client extends EventEmitter {
      * @property {string} [stickerAuthor=undefined] - Sets the author of the sticker, (if sendMediaAsSticker is true).
      * @property {string} [stickerName=undefined] - Sets the name of the sticker, (if sendMediaAsSticker is true).
      * @property {string[]} [stickerCategories=undefined] - Sets the categories of the sticker, (if sendMediaAsSticker is true). Provide emoji char array, can be null.
+     * @property {MessageMedia} [stickerAudio=undefined] - Audio (or video with audio) played with the sticker, (if sendMediaAsSticker is true). Converted to OGG Opus.
+     * @property {number} [stickerAudioMaxDuration=10] - Sticker audio is cut at this many seconds, (if stickerAudio is set).
      * @property {boolean} [ignoreQuoteErrors = true] - Should the bot send a quoted message without the quoted message if it fails to get the quote?
      * @property {boolean} [waitUntilMsgSent = false] - Should the bot wait for the message send result?
      * @property {MessageMedia} [media] - Media to be sent
@@ -1616,6 +1618,13 @@ class Client extends EventEmitter {
                 },
                 this.pupPage,
             );
+
+            if (options.stickerAudio instanceof MessageMedia) {
+                internalOptions.stickerAudio = await Util.formatToStickerAudio(
+                    options.stickerAudio,
+                    { maxDuration: options.stickerAudioMaxDuration },
+                );
+            }
         }
 
         const sentMsg = await this.pupPage.evaluate(
