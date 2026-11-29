@@ -1200,6 +1200,10 @@ declare namespace WAWebJS {
         fromMe: boolean;
         /** Indicates if the message has media available for download */
         hasMedia: boolean;
+        /** Indicates if the message is a sticker with sound */
+        hasStickerAudio: boolean;
+        /** Duration in seconds of the sticker sound, if hasStickerAudio */
+        stickerAudioDuration?: number;
         /** Indicates if the message was sent as a reply to another message */
         hasQuotedMsg: boolean;
         /** Indicates whether there are reactions to the message */
@@ -1308,6 +1312,8 @@ declare namespace WAWebJS {
         delete: (everyone?: boolean, clearMedia?: boolean) => Promise<void>;
         /** Downloads and returns the attached message media */
         downloadMedia: () => Promise<MessageMedia | undefined>;
+        /** Downloads the sound attached to a sticker (OGG Opus) */
+        downloadStickerAudio: () => Promise<MessageMedia | undefined>;
         /** Downloads the attached message media as a Node.js Readable stream */
         downloadMediaStream: (
             options?: MediaStreamOptions,
@@ -1602,6 +1608,11 @@ declare namespace WAWebJS {
         stickerPackId?: string;
         /** Sticker pack tray icon; if omitted, WhatsApp uses the first sticker, if sendMediaAsStickerPack is true */
         stickerPackTrayIcon?: MessageMedia | null;
+        /** Audio (or video with audio) played with the sticker, if sendMediaAsSticker is true. Converted to OGG Opus. */
+        stickerAudio?: MessageMedia;
+        /** Sticker audio is cut at this many seconds, if stickerAudio is set
+         * @default 10 */
+        stickerAudioMaxDuration?: number;
         /** Should the bot send a quoted message without the quoted message if it fails to get the quote?
          * @default true (enabled) */
         ignoreQuoteErrors?: boolean;

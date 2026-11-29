@@ -260,6 +260,18 @@ class Message extends Base {
         this.isGif = Boolean(data.isGif);
 
         /**
+         * Indicates if the message is a sticker with sound
+         * @type {boolean}
+         */
+        this.hasStickerAudio = Boolean(data.stickerAudio);
+
+        /**
+         * Duration in seconds of the sticker sound, if hasStickerAudio
+         * @type {number|undefined}
+         */
+        this.stickerAudioDuration = data.stickerAudio?.duration ?? undefined;
+
+        /**
          * Indicates if the message will disappear after it expires
          * @type {boolean}
          */
@@ -536,6 +548,28 @@ class Message extends Base {
             result.mimetype,
             result.data,
             result.filename,
+            result.filesize,
+        );
+    }
+
+    /**
+     * Downloads the sound attached to a sticker. Also works on a quoted sticker
+     * (from getQuotedMessage), whose hasStickerAudio is always false.
+     * @returns {Promise<MessageMedia|undefined>} undefined if the sticker has no sound
+     */
+    async downloadStickerAudio() {
+        if (this.type !== MessageTypes.STICKER) return undefined;
+
+        const result = await this.client.pupPage.evaluate(
+            (msgId) => window.WWebJS.downloadStickerAudio(msgId),
+            this.id._serialized,
+        );
+
+        if (!result) return undefined;
+        return new MessageMedia(
+            result.mimetype,
+            result.data,
+            'sticker-audio.ogg',
             result.filesize,
         );
     }

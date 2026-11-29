@@ -176,9 +176,24 @@ exports.LoadUtils = () => {
                 ? undefined
                 : mediaOptions.preview;
             mediaOptions.isViewOnce = options.isViewOnce;
+            if (
+                options.stickerAudio &&
+                mediaOptions.type === 'sticker' &&
+                !isChannel &&
+                !isStatus
+            ) {
+                // The Web serializes msg.stickerAudio into
+                // stickerMessage.audioMessage and wraps it in
+                // audioStickerMessage by itself.
+                mediaOptions.stickerAudio =
+                    await window.WWebJS.processStickerAudioData(
+                        options.stickerAudio,
+                    );
+            }
             delete options.media;
             delete options.sendMediaAsSticker;
         }
+        delete options.stickerAudio;
 
         let quotedMsgOptions = {};
         if (options.quotedMessageId) {
@@ -751,6 +766,141 @@ exports.LoadUtils = () => {
             thumbnailSha256,
             notifyName: window.require('WAWebConnModel').Conn.pushname || '',
             messageSecret: window.crypto.getRandomValues(new Uint8Array(32)),
+        };
+    };
+
+    window.WWebJS.processStickerAudioData = async (audio) => {
+        if (
+            !window
+                .require('WAWebSoundStickerGating')
+                .isSoundStickerConsumptionEnabled()
+        ) {
+            throw new Error(
+                'Sound stickers are not enabled for this account (sound_stickers_consumption_enabled is off)',
+            );
+        }
+
+        const file = window.WWebJS.mediaInfoToFile(audio);
+        const filehash = await window.WWebJS.getFileHash(file);
+        const uploaded = await window
+            .require('WAWebUploadManager')
+            .encryptAndUpload({
+                blob: file,
+                type: 'audio',
+                signal: new AbortController().signal,
+                uploadQpl: window
+                    .require('WAWebStartMediaUploadQpl')
+                    .startMediaUploadQpl({ entryPoint: 'MediaUpload' }),
+            });
+
+        // Same shape the Web stores in Msg.stickerAudio
+        // (see WAWebStickersParseStickerAudio).
+        const stickerAudio = {
+            directPath: uploaded.directPath,
+            deprecatedMms3Url: uploaded.url,
+            mediaKey: uploaded.mediaKey,
+            mediaKeyTimestamp: uploaded.mediaKeyTimestamp,
+            filehash,
+            encFilehash: uploaded.encFilehash,
+            size: file.size,
+            mimetype: audio.mimetype,
+            duration: audio.duration,
+        };
+
+        if (
+            !window
+                .require('WAWebSoundStickerUtils')
+                .isCompleteStickerAudio(stickerAudio)
+        ) {
+            throw new Error('Uploaded sticker audio is incomplete');
+        }
+
+        return stickerAudio;
+    };
+
+    /**
+     * Downloads and decrypts the sound of a sticker.
+     *
+     * WhatsApp stores the sound as a descriptor in Msg.stickerAudio
+     * ({ directPath, mediaKey, filehash, encFilehash, mimetype, size, ... }),
+     * filled by WAWebStickersParseStickerAudio when the message arrives.
+     *
+     * Two things make a naive download fail:
+     *
+     * 1. Quoted copies have no sound. WAWebStickersParseStickerAudio returns
+     *    null for msgContext "quoted", so the sticker inside a reply has
+     *    stickerAudio = null. Worse: if the original sticker is not in memory
+     *    yet (e.g. right after the client starts), Msg.get() returns the model
+     *    built from that quoted copy, also without sound. getMessagesById()
+     *    reads the original from the local DB, where the sound is kept.
+     *
+     * 2. downloadAndMaybeDecrypt() checks the decrypted blob against the
+     *    mimetype it is given. Without one it assumes
+     *    application/octet-stream and throws InvalidMediaFileType
+     *    ("Unexpected mimetype ... for media type audio").
+     *
+     * Stickers whose descriptor WhatsApp rejected on arrival (bad mimetype,
+     * key or hash with the wrong length, size 0, no directPath/url) have
+     * stickerAudio = null for good and return null here: WhatsApp logs
+     * "[sound-sticker] dropping unusable audio descriptor" and discards it.
+     *
+     * @param {string} msgId serialized message id (also works for a quoted sticker)
+     * @returns {Promise<{data: string, mimetype: string, filesize: number, duration: number}|null>}
+     */
+    window.WWebJS.downloadStickerAudio = async (msgId) => {
+        const { Msg } = window.require('WAWebCollections');
+        let audio = Msg.get(msgId)?.stickerAudio;
+        if (!audio) {
+            // Fix 1: the in-memory model may be the quoted copy (no sound).
+            // Reload the original from the local DB.
+            audio = (await Msg.getMessagesById([msgId]))?.messages?.[0]
+                ?.stickerAudio;
+        }
+        if (!audio) return null;
+
+        let result;
+        try {
+            result = await window
+                .require('WAWebDownloadManager')
+                .downloadManager.downloadAndMaybeDecrypt({
+                    directPath: audio.directPath,
+                    encFilehash: audio.encFilehash,
+                    filehash: audio.filehash,
+                    mediaKey: audio.mediaKey,
+                    mediaKeyTimestamp: audio.mediaKeyTimestamp,
+                    // Fix 2: without the mimetype the blob is validated as
+                    // application/octet-stream and rejected
+                    mimetype: audio.mimetype,
+                    type: 'audio',
+                    signal: new AbortController().signal,
+                    downloadQpl: window
+                        .require('WAWebStartMediaDownloadQpl')
+                        .startMediaDownloadQpl({
+                            entryPoint: 'MediaDownload',
+                        }),
+                });
+        } catch (err) {
+            // WhatsApp's minified errors reach Node as just "t: t", so copy
+            // name, message and own fields into a readable Error
+            throw new Error(
+                `Sticker audio download failed: ${err?.name} ${err?.message} ${JSON.stringify(
+                    {
+                        ...err,
+                        hasDirectPath: !!audio.directPath,
+                        mediaKeyType: typeof audio.mediaKey,
+                        mimetype: audio.mimetype,
+                    },
+                )}`,
+            );
+        }
+        const buffer =
+            result instanceof Blob ? await result.arrayBuffer() : result;
+
+        return {
+            data: await window.WWebJS.arrayBufferToBase64Async(buffer),
+            mimetype: audio.mimetype,
+            filesize: audio.size,
+            duration: audio.duration,
         };
     };
 

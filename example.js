@@ -254,6 +254,44 @@ client.on('message', async (msg) => {
                 );
             });
         }
+    } else if (
+        (msg.body === '!soundsticker' || msg.body === '!soundstickerreply') &&
+        msg.hasMedia
+    ) {
+        // Video with audio + this caption: the sticker plays the video sound.
+        // Image + this caption, replying to an audio: static sticker with that audio.
+        // !soundstickerreply sends it as a reply (quoted), !soundsticker does not.
+        const media = await msg.downloadMedia();
+        let audio = media;
+        if (msg.hasQuotedMsg) {
+            const quotedMsg = await msg.getQuotedMessage();
+            if (quotedMsg.hasMedia) audio = await quotedMsg.downloadMedia();
+        }
+        const options = {
+            sendMediaAsSticker: true,
+            stickerAudio: audio,
+            stickerAudioMaxDuration: 10,
+        };
+        if (msg.body === '!soundstickerreply') {
+            await msg.reply(media, undefined, options);
+        } else {
+            await client.sendMessage(msg.from, media, options);
+        }
+    } else if (msg.body === '!stickeraudio' && msg.hasQuotedMsg) {
+        // Reply to a sticker with sound to get its audio back
+        const quotedMsg = await msg.getQuotedMessage();
+        let audio;
+        try {
+            audio = await quotedMsg.downloadStickerAudio();
+        } catch (err) {
+            console.error('!stickeraudio failed:', err.message);
+            return msg.reply(`Download failed: ${err.message}`);
+        }
+        if (audio) {
+            await msg.reply(audio, undefined, { sendAudioAsVoice: true });
+        } else {
+            msg.reply('This sticker has no sound.');
+        }
     } else if (msg.body === '!mediainfo' && msg.hasMedia) {
         const attachmentData = await msg.downloadMedia();
         msg.reply(`

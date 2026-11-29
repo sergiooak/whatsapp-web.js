@@ -1462,6 +1462,8 @@ class Client extends EventEmitter {
      * @property {string} [stickerPackPublisher=undefined] - Sets the publisher of the sticker pack, (if sendMediaAsStickerPack is true).
      * @property {string} [stickerPackId=undefined] - Sets the ID of the sticker pack, (if sendMediaAsStickerPack is true).
      * @property {?MessageMedia} [stickerPackTrayIcon=undefined] - Sets the tray icon of the sticker pack; if omitted, WhatsApp uses the first sticker (if sendMediaAsStickerPack is true).
+     * @property {MessageMedia} [stickerAudio=undefined] - Audio (or video with audio) played with the sticker, (if sendMediaAsSticker is true). Converted to OGG Opus.
+     * @property {number} [stickerAudioMaxDuration=10] - Sticker audio is cut at this many seconds, (if stickerAudio is set).
      * @property {boolean} [ignoreQuoteErrors = true] - Should the bot send a quoted message without the quoted message if it fails to get the quote?
      * @property {boolean} [waitUntilMsgSent = false] - Should the bot wait for the message send result?
      * @property {MessageMedia} [media] - Media to be sent
@@ -1639,6 +1641,13 @@ class Client extends EventEmitter {
                 },
                 this.pupPage,
             );
+
+            if (options.stickerAudio instanceof MessageMedia) {
+                internalOptions.stickerAudio = await Util.formatToStickerAudio(
+                    options.stickerAudio,
+                    { maxDuration: options.stickerAudioMaxDuration },
+                );
+            }
         }
 
         const sentMsg = await this.pupPage.evaluate(
