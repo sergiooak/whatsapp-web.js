@@ -246,6 +246,29 @@ client.on('message', async (msg) => {
                 );
             });
         }
+    } else if (msg.body === '!soundsticker' && msg.hasMedia) {
+        // Video with audio + this caption: the sticker plays the video sound.
+        // Image + this caption, replying to an audio: static sticker with that audio.
+        const media = await msg.downloadMedia();
+        let audio = media;
+        if (msg.hasQuotedMsg) {
+            const quotedMsg = await msg.getQuotedMessage();
+            if (quotedMsg.hasMedia) audio = await quotedMsg.downloadMedia();
+        }
+        await msg.reply(media, undefined, {
+            sendMediaAsSticker: true,
+            stickerAudio: audio,
+            stickerAudioMaxDuration: 10,
+        });
+    } else if (msg.body === '!stickeraudio' && msg.hasQuotedMsg) {
+        // Reply to a sticker with sound to get its audio back
+        const quotedMsg = await msg.getQuotedMessage();
+        const audio = await quotedMsg.downloadStickerAudio();
+        if (audio) {
+            await msg.reply(audio, undefined, { sendAudioAsVoice: true });
+        } else {
+            msg.reply('This sticker has no sound.');
+        }
     } else if (msg.body === '!mediainfo' && msg.hasMedia) {
         const attachmentData = await msg.downloadMedia();
         msg.reply(`
