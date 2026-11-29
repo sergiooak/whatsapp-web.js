@@ -752,12 +752,41 @@ exports.LoadUtils = () => {
         return stickerAudio;
     };
 
+    /**
+     * Downloads and decrypts the sound of a sticker.
+     *
+     * WhatsApp stores the sound as a descriptor in Msg.stickerAudio
+     * ({ directPath, mediaKey, filehash, encFilehash, mimetype, size, ... }),
+     * filled by WAWebStickersParseStickerAudio when the message arrives.
+     *
+     * Two things make a naive download fail:
+     *
+     * 1. Quoted copies have no sound. WAWebStickersParseStickerAudio returns
+     *    null for msgContext "quoted", so the sticker inside a reply has
+     *    stickerAudio = null. Worse: if the original sticker is not in memory
+     *    yet (e.g. right after the client starts), Msg.get() returns the model
+     *    built from that quoted copy, also without sound. getMessagesById()
+     *    reads the original from the local DB, where the sound is kept.
+     *
+     * 2. downloadAndMaybeDecrypt() checks the decrypted blob against the
+     *    mimetype it is given. Without one it assumes
+     *    application/octet-stream and throws InvalidMediaFileType
+     *    ("Unexpected mimetype ... for media type audio").
+     *
+     * Stickers whose descriptor WhatsApp rejected on arrival (bad mimetype,
+     * key or hash with the wrong length, size 0, no directPath/url) have
+     * stickerAudio = null for good and return null here: WhatsApp logs
+     * "[sound-sticker] dropping unusable audio descriptor" and discards it.
+     *
+     * @param {string} msgId serialized message id (also works for a quoted sticker)
+     * @returns {Promise<{data: string, mimetype: string, filesize: number, duration: number}|null>}
+     */
     window.WWebJS.downloadStickerAudio = async (msgId) => {
         const { Msg } = window.require('WAWebCollections');
         let audio = Msg.get(msgId)?.stickerAudio;
         if (!audio) {
-            // A sticker first loaded through a quote is built from the quoted
-            // copy, where WhatsApp drops the audio. Reload it from the local DB.
+            // Fix 1: the in-memory model may be the quoted copy (no sound).
+            // Reload the original from the local DB.
             audio = (await Msg.getMessagesById([msgId]))?.messages?.[0]
                 ?.stickerAudio;
         }
@@ -773,8 +802,8 @@ exports.LoadUtils = () => {
                     filehash: audio.filehash,
                     mediaKey: audio.mediaKey,
                     mediaKeyTimestamp: audio.mediaKeyTimestamp,
-                    // Without it the Web validates the blob as
-                    // application/octet-stream and rejects it
+                    // Fix 2: without the mimetype the blob is validated as
+                    // application/octet-stream and rejected
                     mimetype: audio.mimetype,
                     type: 'audio',
                     signal: new AbortController().signal,
@@ -785,7 +814,8 @@ exports.LoadUtils = () => {
                         }),
                 });
         } catch (err) {
-            // WhatsApp's minified errors serialize as "t: t"; keep the details
+            // WhatsApp's minified errors reach Node as just "t: t", so copy
+            // name, message and own fields into a readable Error
             throw new Error(
                 `Sticker audio download failed: ${err?.name} ${err?.message} ${JSON.stringify(
                     {
