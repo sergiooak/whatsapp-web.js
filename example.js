@@ -246,24 +246,35 @@ client.on('message', async (msg) => {
                 );
             });
         }
-    } else if (msg.body === '!soundsticker' && msg.hasMedia) {
+    } else if (
+        (msg.body === '!soundsticker' || msg.body === '!soundstickerreply') &&
+        msg.hasMedia
+    ) {
         // Video with audio + this caption: the sticker plays the video sound.
         // Image + this caption, replying to an audio: static sticker with that audio.
+        // !soundstickerreply sends it as a reply (quoted), !soundsticker does not.
         const media = await msg.downloadMedia();
         let audio = media;
         if (msg.hasQuotedMsg) {
             const quotedMsg = await msg.getQuotedMessage();
             if (quotedMsg.hasMedia) audio = await quotedMsg.downloadMedia();
         }
-        await msg.reply(media, undefined, {
+        const options = {
             sendMediaAsSticker: true,
             stickerAudio: audio,
             stickerAudioMaxDuration: 10,
-        });
+        };
+        if (msg.body === '!soundstickerreply') {
+            await msg.reply(media, undefined, options);
+        } else {
+            await client.sendMessage(msg.from, media, options);
+        }
     } else if (msg.body === '!stickeraudio' && msg.hasQuotedMsg) {
-        // Reply to a sticker with sound to get its audio back
-        const quotedMsg = await msg.getQuotedMessage();
-        const audio = await quotedMsg.downloadStickerAudio();
+        // Reply to a sticker with sound to get its audio back. The quoted copy
+        // has no audio (WhatsApp drops it), so load the original message.
+        const quoted = await msg.getQuotedMessage();
+        const original = await client.getMessageById(quoted.id._serialized);
+        const audio = await (original || quoted).downloadStickerAudio();
         if (audio) {
             await msg.reply(audio, undefined, { sendAudioAsVoice: true });
         } else {
